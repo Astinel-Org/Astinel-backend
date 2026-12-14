@@ -88,3 +88,33 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -- -D warnings
       - run: cargo fmt --check
+
+  contracts-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Start local Stellar/Soroban container
+        run: |
+          docker run -d --name soroban -p 8000:8000 stellar/quickstart:latest --local --enable-soroban-rpc
+          echo "Waiting for Soroban RPC to become healthy..."
+          for i in $(seq 1 60); do
+            if curl -sf -X POST http://localhost:8000/soroban/rpc \
+              -H 'Content-Type: application/json' \
+              -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' | grep -q "healthy"; then
+              echo "Soroban RPC is healthy!"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Soroban RPC failed to become healthy"
+          docker logs soroban || true
+          exit 1
+      - name: Run contracts integration tests
+        run: cargo test --test contracts_integration -- --ignored
+        env:
+          SOROBAN_RPC_URL: http://localhost:8000/soroban/rpc
+      - name: Stop Soroban container
+        if: always()
+        run: docker rm -f soroban || true
